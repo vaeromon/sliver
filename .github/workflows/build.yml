@@ -1,0 +1,77 @@
+name: Build Sliver
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ekstrak zip proyek
+        run: |
+          ZIP=$(for f in *.zip; do [ -f "$f" ] && echo "$(git log -1 --format=%ct -- "$f") $f"; done | sort -n | tail -n1 | cut -d' ' -f2-)
+          if [ -z "$ZIP" ]; then
+            echo "Tidak ada file .zip di root repo"
+            exit 1
+          fi
+          echo "Memakai: $ZIP"
+          mkdir -p "$RUNNER_TEMP/src"
+          unzip -q -o "$ZIP" -d "$RUNNER_TEMP/src"
+          PUB=$(find "$RUNNER_TEMP/src" -name pubspec.yaml -not -path "*/__MACOSX/*" | head -n1)
+          if [ -z "$PUB" ]; then
+            echo "pubspec.yaml tidak ditemukan di dalam zip"
+            exit 1
+          fi
+          echo "APP=$(dirname "$PUB")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Siapkan Android
+        working-directory: ${{ env.APP }}
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.sliver --project-name sliver "$RUNNER_TEMP/scaffold"
+            cp -r "$RUNNER_TEMP/scaffold/android" ./android
+          fi
+          cp tool/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts || true
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle || true
+
+      - name: Dependensi dan ikon
+        working-directory: ${{ env.APP }}
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
+
+      - name: Build APK
+        working-directory: ${{ env.APP }}
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/Sliver.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sliver-apk
+          path: Sliver.apk
+
+      - name: Rilis APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Sliver.apk --target "$GITHUB_SHA" --title "Sliver build ${{ github.run_number }}" --notes "APK hasil build otomatis. Unduh Sliver.apk di bawah."
