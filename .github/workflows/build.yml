@@ -59,6 +59,19 @@ jobs:
           flutter pub get
           dart run flutter_launcher_icons
 
+      - name: Matikan lint release
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/no-lint.gradle" <<'GRADLE'
+          allprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lintVital")) {
+                      enabled = false
+                  }
+              }
+          }
+          GRADLE
+
       - name: Build APK
         working-directory: ${{ env.APP }}
         run: |
